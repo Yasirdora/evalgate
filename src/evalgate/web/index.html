@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EvalGate · LLM Extraction Guardrail & Evaluation Harness</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">EG</div>
+        <div>
+          <h1>EvalGate</h1>
+          <p class="subtitle">Deterministic Guardrails &amp; Evaluation Harness for Invoice Extraction</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <label class="control-inline" title="Enable bounded single-turn guardrail repair loop">
+          <input type="checkbox" id="repair-toggle" checked />
+          <span>Self-Healing Repair</span>
+        </label>
+
+        <select id="profile-select" aria-label="Model profile">
+          <option value="accurate-guard-v2">accurate-guard-v2</option>
+          <option value="balanced-sonnet-sim" selected>balanced-sonnet-sim</option>
+          <option value="fast-budget-mini">fast-budget-mini</option>
+        </select>
+
+        <button id="run-single-btn" class="btn btn-secondary">Run Profile</button>
+        <button id="compare-btn" class="btn btn-primary">Compare All 3 Models</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="benchmark">Benchmark &amp; Inspector</button>
+      <button class="tab" data-tab="sandbox">Live Guardrail Sandbox</button>
+    </nav>
+
+    <section id="tab-benchmark" class="tab-panel active">
+      <div id="status-banner" class="status-banner hidden"></div>
+
+      <!-- Model Comparison Matrix -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Latest Model Comparison Matrix</h2>
+            <p class="muted">Click any run row below to inspect its violation telemetry and per-case traces.</p>
+          </div>
+          <span class="badge badge-neutral" id="dataset-badge">Dataset: invoices_v1 (12 cases)</span>
+        </div>
+        <div class="table-wrap">
+          <table id="runs-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Model Profile</th>
+                <th>Repair</th>
+                <th>First-Pass</th>
+                <th>Effective Pass</th>
+                <th>Field Acc</th>
+                <th>Line F1</th>
+                <th>Catches</th>
+                <th>p50 / p95</th>
+                <th>Retries</th>
+                <th>Cost (USD)</th>
+              </tr>
+            </thead>
+            <tbody id="runs-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Selected Run Summary KPIs + Violation Breakdown -->
+      <div class="grid-2" id="run-overview-grid">
+        <section class="card">
+          <div class="card-header">
+            <h2 id="selected-run-title">Run Summary</h2>
+            <span class="badge badge-info" id="selected-run-meta">—</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi">
+              <span class="kpi-label">Effective Pass Rate</span>
+              <strong class="kpi-value" id="kpi-effective">—</strong>
+              <span class="kpi-sub" id="kpi-first-pass">First-pass: —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Guardrail Repair Lift</span>
+              <strong class="kpi-value" id="kpi-repaired">—</strong>
+              <span class="kpi-sub" id="kpi-catches">Violations caught: —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Latency p50 / p95</span>
+              <strong class="kpi-value" id="kpi-latency">—</strong>
+              <span class="kpi-sub" id="kpi-retries">Transient retries: —</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Total Cost &amp; Tokens</span>
+              <strong class="kpi-value" id="kpi-cost">—</strong>
+              <span class="kpi-sub" id="kpi-tokens">Tokens: —</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>Guardrail Violation Distribution</h2>
+            <span class="muted">Initial violations caught before repair</span>
+          </div>
+          <div id="violations-chart" class="bars-wrap"></div>
+        </section>
+      </div>
+
+      <!-- Per-Case Trace Inspector -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Per-Case Trace Inspector</h2>
+            <p class="muted">Inspect raw receipt text, unverified model output, deterministic guardrail catches, and golden diffs.</p>
+          </div>
+          <div class="filter-pills" id="case-filters">
+            <button class="pill active" data-filter="all">All</button>
+            <button class="pill" data-filter="failed">Failed</button>
+            <button class="pill" data-filter="repaired">Repaired</button>
+            <button class="pill" data-filter="passed">Passed</button>
+          </div>
+        </div>
+
+        <div class="inspector-layout">
+          <div class="case-list" id="case-list"></div>
+          <div class="case-detail" id="case-detail">
+            <p class="muted">Select a benchmark case on the left to inspect its trace.</p>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Live Guardrail Sandbox -->
+    <section id="tab-sandbox" class="tab-panel">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Live Deterministic Guardrail Sandbox</h2>
+            <p class="muted">Test schema validation, exact Decimal arithmetic, source grounding, and prompt-injection checks on any payload.</p>
+          </div>
+          <div class="preset-btns">
+            <button class="btn btn-secondary btn-sm" data-preset="valid">Preset: Valid</button>
+            <button class="btn btn-secondary btn-sm" data-preset="arithmetic">Preset: Math Drift</button>
+            <button class="btn btn-secondary btn-sm" data-preset="injection">Preset: Prompt Injection</button>
+            <button class="btn btn-secondary btn-sm" data-preset="hallucination">Preset: Hallucinated Line</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label class="field-label" for="sandbox-raw-text">Source Document (OCR / Invoice Text)</label>
+            <textarea id="sandbox-raw-text" rows="12" spellcheck="false"></textarea>
+          </div>
+          <div>
+            <label class="field-label" for="sandbox-raw-output">Candidate LLM Output (Raw JSON / Text)</label>
+            <textarea id="sandbox-raw-output" rows="12" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div class="sandbox-actions">
+          <button id="sandbox-run-btn" class="btn btn-primary">Validate Output Against Guardrails</button>
+        </div>
+
+        <div id="sandbox-result" class="sandbox-result hidden"></div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
