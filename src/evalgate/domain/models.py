@@ -10,7 +10,23 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from evalgate.domain.currencies import ISO_4217_CODES
+
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+
+# Money and quantities must stay below this magnitude so that products and cent
+# quantization stay inside Decimal's default 28-digit precision (1e12 * 1e12 = 1e24).
+MAX_NUMERIC_MAGNITUDE = Decimal("1e12")
+
+VIOLATION_FIELD_MAX = 120
+VIOLATION_TEXT_MAX = 500
+
+
+def _truncate(value: Any, limit: int) -> Any:
+    """Cap model-derived text so a hostile output can never fail violation validation."""
+    if isinstance(value, str) and len(value) > limit:
+        return value[: limit - 1] + "…"
+    return value
 
 
 def _parse_decimal(value: Any) -> Decimal:
@@ -38,6 +54,8 @@ def _parse_decimal(value: Any) -> Decimal:
 
     if not dec.is_finite():
         raise ValueError("Numeric value must be finite")
+    if abs(dec) >= MAX_NUMERIC_MAGNITUDE:
+        raise ValueError(f"Numeric value must be below {MAX_NUMERIC_MAGNITUDE:,.0f} in magnitude")
     return dec
 
 
@@ -59,6 +77,7 @@ class ViolationCode(StrEnum):
     UNGROUNDED_VENDOR = "ungrounded_vendor"
     UNGROUNDED_INVOICE_NUMBER = "ungrounded_invoice_number"
     UNGROUNDED_AMOUNT = "ungrounded_amount"
+    UNGROUNDED_CURRENCY = "ungrounded_currency"
     HALLUCINATED_LINE_ITEM = "hallucinated_line_item"
     INVALID_DATE_ORDER = "invalid_date_order"
     SUSPICIOUS_INJECTION_CONTENT = "suspicious_injection_content"
@@ -72,10 +91,20 @@ class GuardrailViolation(BaseModel):
 
     code: ViolationCode
     severity: ViolationSeverity
-    field: str = Field(min_length=1, max_length=120)
-    message: str = Field(min_length=1, max_length=500)
-    expected: str | None = None
-    actual: str | None = None
+    field: str = Field(min_length=1, max_length=VIOLATION_FIELD_MAX)
+    message: str = Field(min_length=1, max_length=VIOLATION_TEXT_MAX)
+    expected: str | None = Field(default=None, max_length=VIOLATION_TEXT_MAX)
+    actual: str | None = Field(default=None, max_length=VIOLATION_TEXT_MAX)
+
+    @field_validator("field", mode="before")
+    @classmethod
+    def _cap_field(cls, value: Any) -> Any:
+        return _truncate(value, VIOLATION_FIELD_MAX)
+
+    @field_validator("message", "expected", "actual", mode="before")
+    @classmethod
+    def _cap_text(cls, value: Any) -> Any:
+        return _truncate(value, VIOLATION_TEXT_MAX)
 
 
 class InvoiceLineItem(BaseModel):
@@ -138,6 +167,8 @@ class ExtractedInvoice(BaseModel):
         normalized = value.strip().upper()
         if not _CURRENCY_RE.match(normalized):
             raise ValueError(f"Currency must be a 3-letter uppercase ISO code, got {value!r}")
+        if normalized not in ISO_4217_CODES:
+            raise ValueError(f"Currency {normalized!r} is not an ISO 4217 currency code")
         return normalized
 
     @field_validator("subtotal", "tax_amount", "discount_amount", "total", mode="before")

@@ -23,6 +23,12 @@ from evalgate.guardrails import (
 from evalgate.providers.base import LLMProvider, ProviderError
 
 
+def _describe_provider_error(exc: Exception) -> str:
+    if isinstance(exc, ProviderError):
+        return str(exc)
+    return f"Unexpected provider failure ({type(exc).__name__}): {exc}"
+
+
 class EvaluationRunner:
     """Executes benchmark suites concurrently and aggregates accuracy & telemetry."""
 
@@ -64,7 +70,9 @@ class EvaluationRunner:
     async def _evaluate_case(self, case: BenchmarkCase) -> CaseEvaluationResult:
         try:
             initial_resp = await self._provider.extract(case.raw_text, case=case)
-        except ProviderError as exc:
+        except Exception as exc:
+            # Any provider failure, including a malformed reply a third-party provider did not
+            # wrap in ProviderError, stays isolated to this case instead of aborting the run.
             return CaseEvaluationResult(
                 case_id=case.case_id,
                 category=case.category,
@@ -79,7 +87,7 @@ class EvaluationRunner:
                 total_tokens=0,
                 cost_usd=Decimal("0"),
                 retries=0,
-                error_message=str(exc),
+                error_message=_describe_provider_error(exc),
             )
 
         initial_outcome = evaluate_guardrails(initial_resp.raw_output, case.raw_text)
@@ -105,14 +113,15 @@ class EvaluationRunner:
                     feedback,
                     case=case,
                 )
+            except Exception as exc:
+                error_message = f"Repair call failed: {_describe_provider_error(exc)}"
+            else:
                 final_raw_output = repair_resp.raw_output
                 final_outcome = evaluate_guardrails(repair_resp.raw_output, case.raw_text)
                 total_tokens += repair_resp.prompt_tokens + repair_resp.completion_tokens
                 total_latency_ms = round(total_latency_ms + repair_resp.latency_ms, 2)
                 total_cost = total_cost + repair_resp.cost_usd
                 total_retries += repair_resp.retries
-            except ProviderError as exc:
-                error_message = f"Repair call failed: {exc}"
 
         field_accuracy, line_item_f1 = score_invoice(final_outcome.invoice, case.expected)
 

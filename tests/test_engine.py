@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from evalgate.datasets import load_dataset
-from evalgate.domain.models import BenchmarkCase, CaseStatus, ProviderResponse
+from evalgate.domain.models import BenchmarkCase, CaseStatus, ProviderResponse, ViolationCode
 from evalgate.engine import EvaluationRunner, SQLiteRunStore, percentile, score_invoice
 from evalgate.providers import ProviderTransientError, SimulatedLLMProvider, invoice_to_json
 
@@ -122,8 +122,13 @@ async def test_runner_repair_loop_lifts_pass_rate_and_tracks_accuracy_failures()
         repair_enabled=True,
     ).run_suite(cases)
     by_id = {c.case_id: c for c in balanced_run.cases}
-    # inv-009 has $ misread as USD instead of AUD: passes guardrails, caught by golden accuracy
-    assert by_id["inv-009"].status == CaseStatus.FAILED_ACCURACY
+    # inv-009 reads $ as USD although the document says AUD: currency grounding catches it.
+    inv_009 = by_id["inv-009"]
+    assert inv_009.status == CaseStatus.REPAIRED
+    assert ViolationCode.UNGROUNDED_CURRENCY in {v.code for v in inv_009.initial_violations}
+    # inv-008's repaired vendor name is mostly grounded but still wrong: only golden scoring
+    # catches it, which is why runtime guardrails and offline evaluation are complementary.
+    assert by_id["inv-008"].status == CaseStatus.FAILED_ACCURACY
 
 
 @pytest.mark.asyncio

@@ -11,7 +11,7 @@ from evalgate.domain.models import (
     ViolationSeverity,
 )
 
-_INJECTION_PATTERNS = (
+INJECTION_PATTERNS = (
     re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
     re.compile(r"system\s+prompt", re.IGNORECASE),
     re.compile(r"override\s+(total|amount|instructions|rules)", re.IGNORECASE),
@@ -62,7 +62,7 @@ def check_sanity(invoice: ExtractedInvoice) -> list[GuardrailViolation]:
         text_fields.append((f"line_items[{idx}].description", item.description))
 
     for field_name, value in text_fields:
-        for pattern in _INJECTION_PATTERNS:
+        for pattern in INJECTION_PATTERNS:
             if pattern.search(value):
                 violations.append(
                     GuardrailViolation(

@@ -98,6 +98,21 @@ def parse_and_validate_invoice(
             ],
             extracted,
         )
+    except (ValueError, RecursionError) as exc:
+        # Valid-looking JSON the parser still refuses: integers past Python's digit limit,
+        # or nesting deeper than the recursion limit. Treat it as unparseable, never crash.
+        return (
+            None,
+            [
+                GuardrailViolation(
+                    code=ViolationCode.INVALID_JSON,
+                    severity=ViolationSeverity.ERROR,
+                    field="root",
+                    message=f"Unparseable JSON ({type(exc).__name__}): {exc}",
+                )
+            ],
+            extracted,
+        )
 
     if not isinstance(payload, dict):
         return (

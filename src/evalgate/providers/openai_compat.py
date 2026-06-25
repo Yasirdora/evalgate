@@ -38,6 +38,25 @@ def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> De
     return total_cost.quantize(Decimal("0.000001"))
 
 
+def _parse_completion(response: httpx.Response) -> tuple[str, int, int]:
+    """Read (content, prompt_tokens, completion_tokens), raising ProviderFatalError if malformed."""
+    try:
+        data = response.json()
+        content = data["choices"][0]["message"].get("content")
+        usage = data.get("usage") or {}
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ProviderFatalError(
+            f"Malformed completion response ({type(exc).__name__}): {response.text[:200]}"
+        ) from exc
+    if not isinstance(content, str):
+        raise ProviderFatalError(
+            "Completion response has no text content (refusal or tool call?)"
+        )
+    return content, max(0, prompt_tokens), max(0, completion_tokens)
+
+
 class OpenAICompatibleProvider:
     """Async REST client for OpenAI-compatible chat completions endpoints."""
 
@@ -140,11 +159,7 @@ class OpenAICompatibleProvider:
                 continue
 
             if response.status_code == 200:
-                data = response.json()
-                content = data["choices"][0]["message"]["content"]
-                usage = data.get("usage", {})
-                prompt_tokens = int(usage.get("prompt_tokens", 0))
-                completion_tokens = int(usage.get("completion_tokens", 0))
+                content, prompt_tokens, completion_tokens = _parse_completion(response)
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
                 return ProviderResponse(
                     raw_output=content,
